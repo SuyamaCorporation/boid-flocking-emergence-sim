@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ボイド群れ創発シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  canvas { display:block; }
+</style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen p-4">
+<div class="max-w-4xl mx-auto">
+  <h1 class="text-2xl font-bold text-center text-sky-400 mb-1">🐟 ボイド群れ創発シミュレーション</h1>
+  <p class="text-center text-gray-400 text-sm mb-3">分離・整列・結合の3ルールで群れが創発する</p>
+
+  <div class="grid grid-cols-1 lg:grid-cols-4 gap-4">
+    <!-- Canvas -->
+    <div class="lg:col-span-3">
+      <canvas id="boids" class="w-full rounded-xl border border-gray-700 bg-gray-950" aria-label="ボイドシミュレーション"></canvas>
+    </div>
+
+    <!-- Controls -->
+    <div class="space-y-3">
+      <div class="bg-gray-800 rounded-xl p-3 space-y-3">
+        <div>
+          <label class="text-sky-400 text-xs font-bold block mb-1">ボイド数: <span id="count-val">80</span></label>
+          <input type="range" id="boid-count" min="20" max="200" value="80" step="10"
+            class="w-full accent-sky-400" oninput="updateCount(this.value)" aria-label="ボイド数">
+        </div>
+        <div>
+          <label class="text-red-400 text-xs font-bold block mb-1">分離: <span id="sep-val">1.5</span></label>
+          <input type="range" id="separation" min="0" max="5" step="0.1" value="1.5"
+            class="w-full accent-red-400" oninput="updateSlider('sep-val',this.value)" aria-label="分離の重み">
+        </div>
+        <div>
+          <label class="text-green-400 text-xs font-bold block mb-1">整列: <span id="ali-val">1.0</span></label>
+          <input type="range" id="alignment" min="0" max="5" step="0.1" value="1.0"
+            class="w-full accent-green-400" oninput="updateSlider('ali-val',this.value)" aria-label="整列の重み">
+        </div>
+        <div>
+          <label class="text-yellow-400 text-xs font-bold block mb-1">結合: <span id="coh-val">1.0</span></label>
+          <input type="range" id="cohesion" min="0" max="5" step="0.1" value="1.0"
+            class="w-full accent-yellow-400" oninput="updateSlider('coh-val',this.value)" aria-label="結合の重み">
+        </div>
+        <div>
+          <label class="text-purple-400 text-xs font-bold block mb-1">最大速度: <span id="spd-val">3</span></label>
+          <input type="range" id="maxspeed" min="1" max="8" step="0.5" value="3"
+            class="w-full accent-purple-400" oninput="updateSlider('spd-val',this.value)" aria-label="最大速度">
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="trail" class="accent-sky-400" aria-label="軌跡">
+          <label for="trail" class="text-xs text-gray-300">軌跡表示</label>
+        </div>
+      </div>
+
+      <div class="flex gap-2">
+        <button onclick="resetBoids()" class="flex-1 px-3 py-2 bg-sky-700 hover:bg-sky-600 rounded text-sm font-bold">リセット</button>
+        <button onclick="togglePause()" id="pause-btn" class="flex-1 px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">⏸</button>
+      </div>
+
+      <div class="bg-gray-800 rounded-xl p-2 text-xs text-gray-400 space-y-1">
+        <p>🔴 <span class="text-red-400">分離</span>: 混雑を避ける</p>
+        <p>🟢 <span class="text-green-400">整列</span>: 同じ方向へ</p>
+        <p>🟡 <span class="text-yellow-400">結合</span>: 中心に近づく</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('boids');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+function resize() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  W = canvas.width = Math.min(600, rect.width);
+  H = canvas.height = Math.max(400, W * 0.67);
+}
+resize();
+window.addEventListener('resize', () => { resize(); });
+
+let boids = [];
+let paused = false;
+
+class Boid {
+  constructor() {
+    this.x = Math.random() * W;
+    this.y = Math.random() * H;
+    this.vx = (Math.random()-0.5)*3;
+    this.vy = (Math.random()-0.5)*3;
+    this.hue = Math.random()*60 + 180; // blue-cyan range
+  }
+
+  update(all) {
+    const maxSpd = parseFloat(document.getElementById('maxspeed').value);
+    const sepW   = parseFloat(document.getElementById('separation').value);
+    const aliW   = parseFloat(document.getElementById('alignment').value);
+    const cohW   = parseFloat(document.getElementById('cohesion').value);
+
+    const SEP_R = 25, VIEW_R = 60;
+
+    let sx=0,sy=0,sepCount=0;
+    let avgVx=0,avgVy=0,aliCount=0;
+    let cx=0,cy=0,cohCount=0;
+
+    for (const b of all) {
+      if (b === this) continue;
+      const dx = b.x - this.x, dy = b.y - this.y;
+      const d = Math.sqrt(dx*dx+dy*dy);
+      if (d < SEP_R && d > 0) {
+        sx -= dx/d; sy -= dy/d; sepCount++;
+      }
+      if (d < VIEW_R) {
+        avgVx += b.vx; avgVy += b.vy; aliCount++;
+        cx += b.x; cy += b.y; cohCount++;
+      }
+    }
+
+    // Separation
+    if (sepCount > 0) { this.vx += (sx/sepCount)*sepW*0.05; this.vy += (sy/sepCount)*sepW*0.05; }
+    // Alignment
+    if (aliCount > 0) { this.vx += (avgVx/aliCount - this.vx)*aliW*0.05; this.vy += (avgVy/aliCount - this.vy)*aliW*0.05; }
+    // Cohesion
+    if (cohCount > 0) { this.vx += (cx/cohCount - this.x)*cohW*0.001; this.vy += (cy/cohCount - this.y)*cohW*0.001; }
+
+    // Limit speed
+    const spd = Math.sqrt(this.vx*this.vx+this.vy*this.vy);
+    if (spd > maxSpd) { this.vx = this.vx/spd*maxSpd; this.vy = this.vy/spd*maxSpd; }
+    if (spd < 0.5) { const a = Math.random()*Math.PI*2; this.vx += Math.cos(a)*0.3; this.vy += Math.sin(a)*0.3; }
+
+    this.x += this.vx;
+    this.y += this.vy;
+
+    // Wrap edges
+    if (this.x < 0) this.x += W;
+    if (this.x > W) this.x -= W;
+    if (this.y < 0) this.y += H;
+    if (this.y > H) this.y -= H;
+  }
+
+  draw() {
+    const angle = Math.atan2(this.vy, this.vx);
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-5, 4);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-5, -4);
+    ctx.closePath();
+    ctx.fillStyle = `hsl(${this.hue},80%,60%)`;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function resetBoids() {
+  const n = parseInt(document.getElementById('boid-count').value);
+  boids = Array.from({length:n}, () => new Boid());
+}
+
+function updateCount(val) {
+  document.getElementById('count-val').textContent = val;
+  resetBoids();
+}
+
+function updateSlider(id, val) {
+  document.getElementById(id).textContent = val;
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('pause-btn').textContent = paused ? '▶' : '⏸';
+}
+
+function loop() {
+  if (!paused) {
+    const trail = document.getElementById('trail').checked;
+    if (trail) {
+      ctx.fillStyle = 'rgba(2,6,23,0.25)';
+    } else {
+      ctx.fillStyle = '#030712';
+    }
+    ctx.fillRect(0,0,W,H);
+
+    for (const b of boids) b.update(boids);
+    for (const b of boids) b.draw();
+  }
+  requestAnimationFrame(loop);
+}
+
+resetBoids();
+loop();
+</script>
+</body>
+</html>
